@@ -135,6 +135,46 @@ finished_client.after_events(finished.replay, 'Alice', context: finished.context
 assert(finished_tables.fetch('krowa_tower_scores').rows.one?, 'Finishing a record without a save did not publish')
 finished_client.close
 
+team = KrowaTestGame.new(variant: 'tower', tower_mode: 'team', players: %w[Alice Bob])
+team.automatic
+advance_tower(team)
+team_tables = KrowaTestTables.new
+team_store = GameRoomGames::KrowaServerStore.new(server_tables: team_tables, bank: team.bank, user: 'Alice')
+team_client = progress_client(team, team_tables, PrivateArchiveDouble.new)
+team_client.define_singleton_method(:tower_publication) { |_| raise 'Team Tower used private progress preferences' }
+team_rows = team_tables.fetch('krowa_tower_scores')
+progress_code = score.code(score.run_id(team.replay), finished: false)
+Form.driver = ->(_form) { raise 'Saving team Tower offered publication' }
+team_client.game_saved(team.replay, 'Alice')
+assert(team_rows.rows.empty?, 'Saving team Tower published progress')
+assert(team_store.publish_tower(run_code: progress_code, participants: team.replay.players,
+  rounds: team.replay.state[:completed]) == :unavailable, 'The store accepted a team progress write')
+team_rows.insert('run_code' => progress_code, 'rounds' => 12, 'participants' => '["Alice","Bob"]')
+assert(team_store.tower_ranking.empty? && team_store.best_tower_score(:team).zero?,
+  'Old team progress still counted in the ranking or as a personal best')
+prompted = 0
+Form.driver = lambda do |form|
+  prompted += 1
+  list = form.fields.first
+  assert(list.header.include?('1 completed rounds'), 'Finishing team Tower did not offer to publish the final score')
+  list.index = 1
+  form.accept_button.trigger(:press)
+end
+team.surrender('Alice'); team.automatic
+team_client.after_events(team.replay, 'Alice', context: team.context)
+team_results = team_store.tower_ranking(mode: :team)
+assert(prompted == 1 && team_results.length == 1 && team_results.first['rounds'] == 1 &&
+  !score.in_progress?(team_results.first['run_code']), 'Team ranking did not show only the finished result')
+GameRoomTestLocalization.use_language('pl')
+leaderboard = GameRoomGames::KrowaLeaderboardClient.new(team.program, team.game, store: team_store)
+leaderboard.define_singleton_method(:browse_table) do |columns, rows, **|
+  assert(columns[1] == 'Uczestnicy' && !columns.include?('Stan') && rows.first.length == columns.length,
+    'Team ranking kept the progress status column')
+end
+leaderboard.send(:show_tower_ranking, :team)
+GameRoomTestLocalization.use_language('en')
+team_client.close
+
 [:without_attempts, :declined].each do |choice|
   other = KrowaTestGame.new(variant: 'tower', tower_mode: 'solo')
   other.automatic

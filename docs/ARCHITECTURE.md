@@ -243,16 +243,18 @@ reveal, the local presenter queues an SJP lookup ahead of the next round
 announcement. The lookup and its timeout affect local speech and leave
 the authoritative round progression independent of dictionary requests.
 
-On a save or at the finish, Word Tower asks for a publication choice if the
-run exceeds the publisher's best published score in the same mode. The choice is stored in the account's
-private resources and used on later saves and at the finish. An explicit
-refusal persists, while cancelling the choice keeps it undecided. Progress
-shares only completed rounds. Round details are confirmed before each score
-is appended. The existing score tables store progress and completion under
-versioned codes for the same run and require no schema change. Each ranking
-keeps the highest score per publishing account. On a tie within the same
-run, the finished snapshot replaces the in-progress snapshot. Older score
-rows remain readable in their original mode.
+Solo Word Tower asks about publication on an eligible save or finish. The
+choice is kept in the account's private resources and used for later saves
+and at the finish. Explicit refusal persists, and Escape leaves the choice
+undecided. Team Word Tower offers publication only at the finish. An offer
+requires a new best published score in that mode.
+
+Solo progress shares only completed rounds. Round details are confirmed
+before each score is appended. The existing score tables store progress and
+completion under versioned codes for the same run. Each ranking keeps the
+highest score per publishing account. On a tie within the same solo run,
+the finished snapshot replaces the in-progress snapshot. Teams rank by
+finished games, including scores from legacy runs.
 
 Withdrawn Krowa nouns have a separate authored list, compiled with the active
 dictionary. They remain recognizable for historical scores, but never enter

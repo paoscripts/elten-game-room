@@ -191,7 +191,8 @@ module GameRoomGames
     def close; @audio.close; end
 
     def game_saved(replay, viewer)
-      return unless replay.state[:options]["variant"] == "tower"
+      options = replay.state[:options]
+      return unless options["variant"] == "tower" && options["tower_mode"] == "solo"
 
       offer_tower_publication(replay, viewer, finished: false)
     end
@@ -418,8 +419,8 @@ module GameRoomGames
       mode = replay.state[:options]["tower_mode"] == "solo" ? :solo : :team
       policy = nil
       can_offer = tower_publication_task(valid) do
-        policy = tower_publication(valid)
-        choice = policy.choice(run_id)
+        policy = tower_publication(valid) if mode == :solo
+        choice = policy&.choice(run_id)
         [choice, choice.nil? && completed > @server_store.best_tower_score(mode)]
       end
       return unless can_offer && valid.call
@@ -435,8 +436,10 @@ module GameRoomGames
         choice = tower_publication_task(valid) do
           if choice == :with_attempts && !@server_store.attempt_histories_available?
             :history_unavailable
-          else
+          elsif policy
             policy.remember(run_id, choice)
+          else
+            choice
           end
         end
       end

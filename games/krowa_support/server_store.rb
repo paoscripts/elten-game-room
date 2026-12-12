@@ -385,7 +385,10 @@ module GameRoomGames
         JSON.generate(names).bytesize <= 1024
       rounds = Array(rounds)
       progress = KrowaTowerScore.in_progress?(code)
-      return :unavailable if progress && rounds.any? { |round| round[:solved] == false || round['solved'] == false }
+      if progress
+        return :unavailable unless names.one?
+        return :unavailable if rounds.any? { |round| round[:solved] == false || round['solved'] == false }
+      end
       identity = {"run_code" => code, "__insertion_user" => @user}
       scope = tower_table.select(where: identity, order: [['rounds', 'desc'], ['__id', 'asc']], limit: 1).to_a.first
       return :unchanged if scope && (!progress || scope['rounds'].to_i >= rounds.length)
@@ -446,8 +449,8 @@ module GameRoomGames
       each_tower_score do |row|
         score = row['rounds'].to_i
         break if selected.size >= limit && score < last_score
-        row_mode = tower_mode(row)
-        next if mode && row_mode != mode
+        row_mode = tower_ranking_mode(row)
+        next unless row_mode && (!mode || row_mode == mode)
 
         identity = [row_mode, row['__insertion_user'].to_s.downcase]
         previous = selected[identity]
@@ -467,7 +470,7 @@ module GameRoomGames
     def best_tower_score(mode)
       raise IOError, 'Word Tower ranking unavailable' unless available?
       each_tower_score(where: {'__insertion_user' => @user}) do |row|
-        return [row['rounds'].to_i, 0].max if tower_mode(row) == mode
+        return [row['rounds'].to_i, 0].max if tower_ranking_mode(row) == mode
       end
       0
     end
@@ -530,8 +533,10 @@ module GameRoomGames
       values.merge('history_key' => key)
     end
 
-    def tower_mode(row)
-      participants_from(row).one? ? :solo : :team
+    def tower_ranking_mode(row)
+      return :solo if participants_from(row).one?
+
+      :team unless KrowaTowerScore.in_progress?(row['run_code'])
     end
 
     def each_tower_score(where: {})

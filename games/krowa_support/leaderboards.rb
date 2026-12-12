@@ -286,6 +286,7 @@ module GameRoomGames
       results = network(_("Loading Word Tower leaderboard")) { @store.tower_ranking(mode: mode) }
       return if results == nil
 
+      solo = mode == :solo
       previous_rounds = nil
       previous_rank = 0
       rows = results.each_with_index.map do |result, index|
@@ -295,13 +296,15 @@ module GameRoomGames
         previous_rank = rank
         names = @store.participants_from(result)
         names = [result["__insertion_user"].to_s] if names.empty?
-        status = KrowaTowerScore.in_progress?(result['run_code']) ? _("In progress") : _("Finished")
-        [rank.to_s, names.join(", "), rounds.to_s, status, score_date(result["__insertion_time"])]
+        row = [rank.to_s, names.join(", "), rounds.to_s]
+        row << (KrowaTowerScore.in_progress?(result['run_code']) ? _("In progress") : _("Finished")) if solo
+        row << score_date(result["__insertion_time"])
       end
-      browse_table(
-        [_('Place'), mode == :solo ? _('Player') : _('Participants'), _('Rounds'), _('Status'), _('Date')],
-        rows, header: tower_ranking_title(mode), empty_label: _("No results")
-      ) { |selected| show_tower_details(results[selected]) }
+      columns = [_('Place'), solo ? _('Player') : _('Participants'), _('Rounds')]
+      columns << _('Status') if solo
+      columns << _('Date')
+      browse_table(columns, rows, header: tower_ranking_title(mode),
+        empty_label: _("No results")) { |selected| show_tower_details(results[selected]) }
     end
 
     def show_tower_details(result)
