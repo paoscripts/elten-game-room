@@ -416,18 +416,22 @@ module GameRoomGames
       valid = GameRoomUI.login_scope(@program, user: viewer)
       completed = replay.state[:completed].length
       return if completed.zero?
-      mode = replay.state[:options]["tower_mode"] == "solo" ? :solo : :team
+      if replay.state[:options]["tower_mode"] != "solo"
+        return offer_finished_team_tower(replay, run_id, valid) if finished
+        return
+      end
+
       policy = nil
       can_offer = tower_publication_task(valid) do
-        policy = tower_publication(valid) if mode == :solo
-        choice = policy&.choice(run_id)
-        [choice, choice.nil? && completed > @server_store.best_tower_score(mode)]
+        policy = tower_publication(valid)
+        choice = policy.choice(run_id)
+        [choice, choice.nil? && completed > @server_store.best_tower_score(:solo)]
       end
       return unless can_offer && valid.call
       choice, prompt = can_offer
       if prompt
         title = if finished
-          _("Publish the Word Tower result: %{rounds} completed rounds?") % {rounds: completed}
+          tower_result_title(completed)
         else
           _("Do you want to publish the progress of this game on the leaderboard? Publishing also shares future saves and the final result. Choosing Do not publish disables publication for this game.")
         end
@@ -436,10 +440,8 @@ module GameRoomGames
         choice = tower_publication_task(valid) do
           if choice == :with_attempts && !@server_store.attempt_histories_available?
             :history_unavailable
-          elsif policy
-            policy.remember(run_id, choice)
           else
-            choice
+            policy.remember(run_id, choice)
           end
         end
       end
@@ -451,13 +453,32 @@ module GameRoomGames
       @publication_offered[run_id] = true if finished
       return if choice == :declined
 
-      histories = choice == :with_attempts ? KrowaAttemptHistory.rounds(replay) : {}
-      rounds = tower_publication_rounds(replay.state, histories: histories, finished: finished)
       loop do
-        published = @leaderboards.publish_tower(run_code: KrowaTowerScore.code(run_id, finished: finished),
-          participants: replay.players, rounds: rounds, finished: finished, valid: valid)
+        published = publish_tower_result(replay, run_id, finished: finished, include_attempts: choice == :with_attempts, valid: valid)
         break if published || !valid.call || !confirm(_("Try publishing the Word Tower score again?")) || !valid.call
       end
+    end
+
+    def offer_finished_team_tower(replay, run_id, valid)
+      completed = replay.state[:completed].length
+      personal_best = tower_publication_task(valid) { completed > @server_store.best_tower_score(:team) }
+      return unless personal_best && valid.call
+
+      @publication_offered[run_id] = true
+      publish_with_choice(tower_result_title(completed), valid: valid) do |include_attempts|
+        publish_tower_result(replay, run_id, finished: true, include_attempts: include_attempts, valid: valid)
+      end
+    end
+
+    def tower_result_title(completed)
+      _("Publish the Word Tower result: %{rounds} completed rounds?") % {rounds: completed}
+    end
+
+    def publish_tower_result(replay, run_id, finished:, include_attempts:, valid:)
+      histories = include_attempts ? KrowaAttemptHistory.rounds(replay) : {}
+      rounds = tower_publication_rounds(replay.state, histories: histories, finished: finished)
+      @leaderboards.publish_tower(run_code: KrowaTowerScore.code(run_id, finished: finished),
+        participants: replay.players, rounds: rounds, finished: finished, valid: valid)
     end
 
     def tower_publication(valid)
@@ -478,21 +499,31 @@ module GameRoomGames
       nil
     end
 
-    def publish_with_choice(title)
+    def publish_with_choice(title, **dialog_options)
+      valid = dialog_options[:valid]
+      initial = :with_attempts
       loop do
-        choice = publication_choice(title)
-        return if choice == nil
+        choice = publication_choice(title, initial, **dialog_options)
+        return if choice == nil || (valid && !valid.call)
         # A failed upload returns to the choices. Retrying is another explicit
         # user decision, never an automatic repetition of a network write.
-        return if yield(choice == :with_attempts)
+        result = yield(choice == :with_attempts)
+        return if result == true
+        next if initial == :history_conflict
+        initial = result == :history_conflict ? :history_conflict : choice
       end
     end
 
-    def publication_choice(title, decline: nil, valid: nil)
+    def publication_choice(title, initial = :with_attempts, decline: nil, valid: nil)
       selected = nil
       choices = [:with_attempts, :without_attempts, decline]
-      list = ListBox.new([_("Publish"), _("Publish without attempt list"), _("Do not publish")],
-        header: title, index: 0, flags: ListBox::Flags::LeftRight, quiet: true)
+      labels = [_("Publish"), _("Publish without attempt list"), _("Do not publish")]
+      if initial == :history_conflict
+        choices.shift
+        labels.shift
+      end
+      list = ListBox.new(labels, header: title, index: choices.index(initial) || 0,
+        flags: ListBox::Flags::LeftRight, quiet: true)
       accept, cancel = Button.new(_("Choose")), Button.new(_("Cancel"))
       form = GameRoomUI::Form.new([list, accept, cancel], program: @program, quiet: true)
       form.close_unless(&valid) if valid

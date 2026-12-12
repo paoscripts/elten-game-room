@@ -257,8 +257,10 @@ the finished snapshot replaces the in-progress snapshot. Teams rank by
 finished games, including scores from legacy runs.
 
 Withdrawn Krowa nouns have a separate authored list, compiled with the active
-dictionary. They remain recognizable for historical scores, but never enter
-new draws or ordinary guesses. A canonical saved daily assignment may still
+dictionary. They remain recognizable for historical scores and already scored
+attempts in Race and Word Tower archives. Only the archive projection marks
+those attempts; restored play still checks new guesses and the active private
+answer against the current dictionary. A canonical saved daily assignment may still
 authorize its own withdrawn answer; it does not authorize other retired nouns.
 Do not replace that whitelist with arbitrary public table text or recalculate
 an existing daily answer after changing the active dictionary.

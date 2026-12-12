@@ -394,14 +394,27 @@ module GameRoomGames
       return :unchanged if scope && (!progress || scope['rounds'].to_i >= rounds.length)
 
       present = tower_rounds(code, user: @user).to_h { |row| [row['round'], row] }
+      histories = {}
       details = rounds.each_with_index.map do |round, index|
-        values = tower_detail(code, index + 1, round, present[index + 1], valid: valid)
+        values, history = tower_detail(code, index + 1, round)
         return :unavailable unless values
+
+        histories[index + 1] = history if history
         values
       end
       return :unavailable unless present.all? do |number, row|
         next false unless number.is_a?(Integer) && number.between?(1, details.size)
-        details.fetch(number - 1).all? { |key, value| row[key] == value }
+        detail = details.fetch(number - 1)
+        next false unless detail.all? { |key, value| key == 'history_key' || row[key] == value }
+        # Details are immutable. Never upload lists that cannot be linked
+        # after an earlier partial publication without consent.
+        return :history_conflict if detail['history_key'] && detail['history_key'] != row['history_key']
+        true
+      end
+      histories.each do |number, (scope, list)|
+        next if present.key?(number)
+        return :unavailable if valid && !valid.call
+        return :unavailable unless attempt_archive.publish(scope, list) == details[number - 1]['history_key']
       end
       missing = details.reject { |row| present.key?(row['round']) }
       missing.each_slice(100) do |batch|
@@ -510,7 +523,7 @@ module GameRoomGames
 
     private
 
-    def tower_detail(code, number, round, previous, valid:)
+    def tower_detail(code, number, round)
       word = normalized_ranked_word(round[:word] || round['word'])
       attempts = (round[:attempts] || round['attempts']).to_i
       solved = (round.key?(:solved) ? round[:solved] : round['solved']) != false
@@ -519,18 +532,12 @@ module GameRoomGames
       values = {'run_code' => code, 'round' => number, 'word' => word,
         'attempts' => attempts, 'solved' => solved ? 1 : 0}
       words = round[:words] || round['words']
-      return values unless words
+      return [values] unless words
 
       list = KrowaAttemptHistory.words(words, count: attempts, solution: word, solved: solved)
       scope = "tower:#{code}:#{number}"
       key = KrowaAttemptHistory.identity(scope, list)
-      if previous
-        return unless previous['history_key'] == key
-      else
-        return if valid && !valid.call
-        return unless attempt_archive.publish(scope, list) == key
-      end
-      values.merge('history_key' => key)
+      [values.merge('history_key' => key), [scope, list]]
     end
 
     def tower_ranking_mode(row)
